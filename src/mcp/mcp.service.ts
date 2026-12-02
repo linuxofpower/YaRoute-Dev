@@ -661,6 +661,14 @@ export class McpService {
     },async({id,installationId})=>this.safeTool(()=>
       this.connections.beginGithub(this.connectorOwner(),id,installationId)));
 
+    server.registerTool('nyx_connection_github_repositories',{
+      title:'Discover GitHub repositories allowed by my connection',
+      description:'Metadata-only installation inventory filtered by current tenant, selected resource and provider grants. Pages may be empty when repositories are not selected.',
+      inputSchema:z.object({id:z.string().uuid(),page:z.number().int().min(1).max(100).optional()}),
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },async({id,page})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.githubApp.discoverRepositories(this.connectorOwner(),id,page))));
+
     server.registerTool('nyx_connection_github_repository',{
       title:'Inspect an authorized GitHub repository',
       description:'Read-only GitHub REST repository metadata with repo-scoped App token.',
