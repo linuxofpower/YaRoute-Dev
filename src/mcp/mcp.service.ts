@@ -692,6 +692,41 @@ export class McpService {
     },async({id,repo,path,ref})=>this.safeTool(()=>
       this.limitedConnectionApi(id,()=>this.github.fileText(this.connectorOwner(),id,repo,path,ref))));
 
+    server.registerTool('nyx_connection_github_tree',{
+      title:'Inspect authorized GitHub file tree',
+      inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),ref:z.string().min(1).max(120),recursive:z.boolean().optional()}),
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },async({id,repo,ref,recursive})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.github.tree(this.connectorOwner(),id,repo,ref,recursive))));
+
+    server.registerTool('nyx_connection_github_search_files',{
+      title:'Search text in explicit authorized file paths',
+      inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),ref:z.string().min(1).max(120),paths:z.array(z.string().min(1).max(600)).min(1).max(8),query:z.string().min(1).max(200)}),
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },async({id,repo,ref,paths,query})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.github.searchFiles(this.connectorOwner(),id,repo,ref,paths,query))));
+
+    server.registerTool('nyx_connection_github_pull_files',{
+      title:'Read paged PR changed files and bounded patches',
+      inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),number:z.number().int().positive(),page:z.number().int().min(1).max(100).optional()}),
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },async({id,repo,number,page})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.github.pullFiles(this.connectorOwner(),id,repo,number,page))));
+
+    server.registerTool('nyx_connection_github_pull_discussion',{
+      title:'Read paged PR reviews and comments',
+      inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),number:z.number().int().positive(),kind:z.enum(['reviews','comments','conversation']),page:z.number().int().min(1).max(100).optional()}),
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },async({id,repo,number,kind,page})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.github.pullDiscussion(this.connectorOwner(),id,repo,number,kind,page))));
+
+    server.registerTool('nyx_connection_github_artifacts',{
+      title:'Read CI artifact metadata without download credentials',
+      inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),runId:z.number().int().positive(),page:z.number().int().min(1).max(100).optional()}),
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },async({id,repo,runId,page})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.github.artifacts(this.connectorOwner(),id,repo,runId,page))));
+
     server.registerTool('nyx_connection_github_branches',{
       title:'List branches through authorized GitHub API',
       description:'Read-only, bounded GitHub REST branch metadata. Branch-scoped access cannot enumerate unrestricted branches.',

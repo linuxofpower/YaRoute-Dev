@@ -176,4 +176,104 @@ export class GithubReadonlyConnector {
     if (!Number.isSafeInteger(runId) || runId < 1) throw new Error('GITHUB_RUN_INVALID');
     return this.request(ownerId, connectionId, repo, '/actions/runs/' + runId + '/jobs?per_page=100');
   }
+
+  private validRef(ref:string) {
+    if(!/^[A-Za-z0-9_./-]{1,120}$/.test(ref)||ref.includes('..')||
+       ref.startsWith('-')||ref.startsWith('/')) throw new Error('GITHUB_BRANCH_INVALID');
+  }
+  private validPage(page:number) {
+    if(!Number.isSafeInteger(page)||page<1||page>100)throw new Error('GITHUB_PAGE_INVALID');
+  }
+  private validNumber(value:number) {
+    if(!Number.isSafeInteger(value)||value<1)throw new Error('GITHUB_ID_INVALID');
+  }
+
+  /** Branch-scoped tree; path-restricted grants cannot enumerate an entire tree. */
+  async tree(ownerId:string,connectionId:string,repo:string,ref:string,recursive=false) {
+    this.validRef(ref);
+    const body=await this.request(ownerId,connectionId,repo,
+      '/git/trees/'+encodeURIComponent(ref)+(recursive?'?recursive=1':''),
+      'resources:read',{branch:ref});
+    if(!Array.isArray(body.tree)||typeof body.truncated!=='boolean')throw new Error('GITHUB_RESPONSE_INVALID');
+    return {sha:body.sha,truncated:body.truncated||body.tree.length>1000,
+      entries:body.tree.slice(0,1000).map((x:any)=>({path:x.path,type:x.type,mode:x.mode,sha:x.sha,size:x.size}))};
+  }
+
+  /** Explicit candidate paths only; all file reads independently check branch and path grants. */
+  async searchFiles(ownerId:string,connectionId:string,repo:string,ref:string,paths:string[],query:string) {
+    this.validRef(ref);
+    if(!Array.isArray(paths)||!paths.length||paths.length>8||new Set(paths).size!==paths.length||
+       typeof query!=='string'||!query.trim()||query.length>200)throw new Error('GITHUB_SEARCH_INVALID');
+    // Preauthorize every path before issuing any provider request.
+    for(const path of paths){
+      if(!path||path.length>600||path.startsWith('/')||path.includes('\\')||
+         path.split('/').some(x=>!x||x==='.'||x==='..')||/[?#\x00-\x1f]/.test(path))
+        throw new Error('GITHUB_PATH_INVALID');
+      await this.registry.requireResource(ownerId,connectionId,'resources:read',{kind:'repository',id:repo,path,branch:ref});
+    }
+    const matches:{path:string;line:number;text:string}[]=[];
+    const skipped:{path:string;reason:string}[]=[];
+    let truncated=false;
+    for(const path of paths){
+      try{
+        const file=await this.fileText(ownerId,connectionId,repo,path,ref);
+        const lines=file.text.split('\n');
+        for(let i=0;i<lines.length;i++){
+          if(!lines[i].toLowerCase().includes(query.toLowerCase()))continue;
+          if(matches.length>=100){truncated=true;break;}
+          const at=lines[i].toLowerCase().indexOf(query.toLowerCase());
+          matches.push({path,line:i+1,text:lines[i].slice(Math.max(0,at-100),at+query.length+100)});
+        }
+      }catch(error){
+        if(error instanceof Error&&['GITHUB_FILE_UNSUPPORTED_OR_TOO_LARGE','GITHUB_FILE_NOT_TEXT','GITHUB_NOT_FOUND'].includes(error.message)){
+          skipped.push({path,reason:error.message});continue;
+        }
+        throw error;
+      }
+    }
+    return {matches,skipped,truncated,scope:'explicit-candidate-paths'};
+  }
+
+  /** PR-wide data requires unrestricted repository pulls:read, not a path/branch grant. */
+  async pullFiles(ownerId:string,connectionId:string,repo:string,number:number,page=1) {
+    this.validNumber(number);this.validPage(page);
+    const body=await this.request(ownerId,connectionId,repo,
+      '/pulls/'+number+'/files?per_page=10&page='+page,'pulls:read');
+    if(!Array.isArray(body))throw new Error('GITHUB_RESPONSE_INVALID');
+    return {page,mayHaveMore:body.length===10,files:body.map((x:any)=>({
+      filename:x.filename,previousFilename:x.previous_filename,status:x.status,
+      additions:x.additions,deletions:x.deletions,sha:x.sha,
+      patch:typeof x.patch==='string'?x.patch.slice(0,12000):undefined,
+      patchTruncated:typeof x.patch==='string'&&x.patch.length>12000,
+      patchAvailable:typeof x.patch==='string',
+    }))};
+  }
+
+  async pullDiscussion(ownerId:string,connectionId:string,repo:string,number:number,
+    kind:'reviews'|'comments'|'conversation',page=1) {
+    this.validNumber(number);this.validPage(page);
+    if(!['reviews','comments','conversation'].includes(kind))throw new Error('GITHUB_DISCUSSION_INVALID');
+    const endpoint=kind==='conversation'?'/issues/'+number+'/comments':'/pulls/'+number+'/'+kind;
+    // Issue conversation comments require issues:read in addition to pulls:read.
+    await this.registry.requireResource(ownerId,connectionId,'pulls:read',{kind:'repository',id:repo});
+    const body=await this.request(ownerId,connectionId,repo,
+      endpoint+'?per_page=10&page='+page,kind==='conversation'?'issues:read':'pulls:read');
+    if(!Array.isArray(body))throw new Error('GITHUB_RESPONSE_INVALID');
+    return {page,mayHaveMore:body.length===10,items:body.map((x:any)=>({
+      id:x.id,author:x.user?.login,state:x.state,path:x.path,line:x.line,
+      body:typeof x.body==='string'?x.body.slice(0,4000):undefined,
+      bodyTruncated:typeof x.body==='string'&&x.body.length>4000,url:x.html_url,
+    }))};
+  }
+
+  /** Metadata only: no signed download URLs or cross-host redirects are returned. */
+  async artifacts(ownerId:string,connectionId:string,repo:string,runId:number,page=1) {
+    this.validNumber(runId);this.validPage(page);
+    const body=await this.request(ownerId,connectionId,repo,
+      '/actions/runs/'+runId+'/artifacts?per_page=25&page='+page,'ci:read');
+    if(!Array.isArray(body.artifacts))throw new Error('GITHUB_RESPONSE_INVALID');
+    return {page,total:body.total_count,artifacts:body.artifacts.map((x:any)=>({
+      id:x.id,name:x.name,size:x.size_in_bytes,expired:x.expired,expiresAt:x.expires_at,digest:x.digest,
+    }))};
+  }
 }
