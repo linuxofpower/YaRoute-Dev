@@ -937,6 +937,18 @@ export class McpService {
     },async({id,repo,branch,path,content,message,sha})=>this.safeTool(()=>
       this.limitedConnectionApi(id,()=>this.githubWrites.commitFile(this.connectorOwner(),id,repo,branch,path,content,message,sha))));
 
+    server.registerTool('nyx_connection_github_commit_files',{
+      title:'Atomically commit multiple files on a NYX review branch',
+      description:'Requires exact head SHA and existing file blob SHAs. No deletes, force pushes, protected/default branch edits or infrastructure changes.',
+      inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),
+        branch:z.string().min(5).max(100),expectedHeadSha:z.string().regex(/^[a-f0-9]{40}$/),
+        files:z.array(z.object({path:z.string().min(1).max(400),content:z.string().max(65536),
+          expectedBlobSha:z.string().regex(/^[a-f0-9]{40}$/).optional()})).min(1).max(10),
+        message:z.string().min(1).max(160)}),
+      annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:true},
+    },async({id,repo,branch,expectedHeadSha,files,message})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.githubWrites.commitFiles(this.connectorOwner(),id,repo,branch,expectedHeadSha,files,message))));
+
     server.registerTool('nyx_connection_github_draft_pr',{
       title:'Open a draft PR for a NYX branch',
       description:'Open a draft pull request from a nyx/* branch to the repository default branch. No merging, deployments or workflow runs are authorized.',
