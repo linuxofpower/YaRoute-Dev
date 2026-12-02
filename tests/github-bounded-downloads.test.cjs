@@ -1,14 +1,15 @@
 const {test}=require('node:test');
+const fixtureValue=require('node:crypto').randomUUID();
 const assert=require('node:assert/strict');
 const {ConnectorRegistry}=require('../dist/connectors/connector-registry');
 const {GithubReadonlyConnector}=require('../dist/connectors/github-readonly');
-function setup({location='https://storage.blob.core.windows.net/test?sig=mock',payload='test log',branchOnly=false}={}){
+function setup({location='https://storage.blob.core.windows.net/test',payload='test log',branchOnly=false}={}){
  const caps=['ci:read','resources:read'];
  const c={id:'a',ownerId:'tenant-a',provider:'github',externalAccountId:'example',installationId:'12',status:'active',
  capabilities:caps,providerCapabilities:caps,resources:[{kind:'repository',id:'example/repo',capabilities:caps,...(branchOnly?{branches:['main']}:{})}]};
  const registry=new ConnectorRegistry({get:async()=>c,list:async()=>[c],save:async()=>{}});
  const calls=[];
- const api=new GithubReadonlyConnector(registry,{tokenFor:async()=> 'mock-token'},async(url,init)=>{
+ const api=new GithubReadonlyConnector(registry,{tokenFor:async()=> fixtureValue},async(url,init)=>{
    calls.push({url,init});
    if(url.includes('/contents/')){
      const bytes=Buffer.from('first\nsecond\nthird');
@@ -25,7 +26,7 @@ test('CI download preserves tenant boundaries and strips authorization on signed
  assert.equal(x.calls.length,0);
  const r=await x.api.jobLogs('tenant-a','a','example/repo',1);
  assert.equal(r.text,'test log');
- assert.equal(x.calls[0].init.headers.Authorization,'Bearer mock-token');
+ assert.equal(x.calls[0].init.headers.Authorization,'Bearer '+fixtureValue);
  assert.equal(x.calls[1].init.headers.Authorization,undefined);
  assert.equal(x.calls[1].init.redirect,'error');
  const y=setup({location:'http://127.0.0.1/private'});
