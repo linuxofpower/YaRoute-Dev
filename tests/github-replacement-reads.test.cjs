@@ -1,4 +1,5 @@
 const {test}=require('node:test');
+const fixtureValue=require('node:crypto').randomUUID();
 const assert=require('node:assert/strict');
 const {ConnectorRegistry}=require('../dist/connectors/connector-registry');
 const {GithubReadonlyConnector}=require('../dist/connectors/github-readonly');
@@ -10,7 +11,7 @@ function fixture({rules, status='active', response}={}){
   resources:rules||[{kind:'repository',id:'example/repo',capabilities:caps}]};
  const registry=new ConnectorRegistry({get:async id=>id==='a'?c:null,list:async()=>[c],save:async()=>{}});
  const calls=[];
- const api=new GithubReadonlyConnector(registry,{tokenFor:async()=> 'test-token'},async(url,init)=>{
+ const api=new GithubReadonlyConnector(registry,{tokenFor:async()=> fixtureValue},async(url,init)=>{
   calls.push({url,method:init.method,redirect:init.redirect});
   return {ok:true,text:async()=>JSON.stringify(response)};
  });
