@@ -121,6 +121,7 @@ test('GitHub App token for a repo is read-only, repo-specific and short lived',a
 
 test('repository discovery returns only currently authorized metadata and never exposes token',async()=>{
  const restore=configured();const oldFetch=global.fetch;
+ const fixtureValue=require('node:crypto').randomUUID();
  const {ConnectorRegistry}=require('../dist/connectors/connector-registry');
  const caps=['repository:metadata'];
  const c={id:'conn',ownerId:'tenant-a',provider:'github',externalAccountId:'team',installationId:'987',
@@ -135,7 +136,7 @@ test('repository discovery returns only currently authorized metadata and never 
    if(url.endsWith('/app/installations/987'))return json({id:987,app_id:42,account:{login:'team'}});
    if(url.endsWith('/access_tokens')){
     assert.deepEqual(JSON.parse(options.body),{permissions:{metadata:'read'}});
-    return json({token:'ghs_mock_install_token_long'});
+    return json({token:fixtureValue});
    }
    if(url.endsWith('/installation/repositories?per_page=20&page=1'))return json({total_count:2,
     repositories:[{full_name:'team/allowed',private:true},{full_name:'team/hidden',private:true}]});
@@ -145,7 +146,7 @@ test('repository discovery returns only currently authorized metadata and never 
   assert.equal(calls.length,0);
   const r=await service.discoverRepositories('tenant-a','conn');
   assert.deepEqual(r.repositories.map(x=>x.fullName),['team/allowed']);
-  assert.equal(JSON.stringify(r).includes('ghs_'),false);
+  assert.equal(JSON.stringify(r).includes(fixtureValue),false);
   assert.equal(r.total_count,undefined);
   c.status='revoked';
   await assert.rejects(()=>service.discoverRepositories('tenant-a','conn'),/CONNECTOR_INACTIVE/);
