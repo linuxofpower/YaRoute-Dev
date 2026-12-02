@@ -266,6 +266,104 @@ export class GithubReadonlyConnector {
     }))};
   }
 
+  /** Read a bounded line range of larger source files, without exposing other paths. */
+  async fileRange(ownerId:string,connectionId:string,repo:string,path:string,ref:string,startLine:number,lineCount:number) {
+    this.validRef(ref);
+    if(!path||path.length>600||path.startsWith('/')||path.includes('\\')||
+       path.split('/').some(x=>!x||x==='.'||x==='..')||/[?#\x00-\x1f]/.test(path))
+      throw new Error('GITHUB_PATH_INVALID');
+    if(!Number.isSafeInteger(startLine)||startLine<1||startLine>200000||
+       !Number.isSafeInteger(lineCount)||lineCount<1||lineCount>500)
+      throw new Error('GITHUB_LINE_RANGE_INVALID');
+    const body=await this.request(ownerId,connectionId,repo,
+      '/contents/'+path.split('/').map(encodeURIComponent).join('/')+'?ref='+encodeURIComponent(ref),
+      'resources:read',{path,branch:ref});
+    if(body.type!=='file'||body.encoding!=='base64'||typeof body.content!=='string'||
+       !Number.isSafeInteger(body.size)||body.size<0||body.size>163840)
+      throw new Error('GITHUB_FILE_UNSUPPORTED_OR_TOO_LARGE');
+    const bytes=Buffer.from(body.content.replace(/\s/g,''),'base64');
+    if(bytes.length!==body.size||bytes.includes(0))throw new Error('GITHUB_FILE_NOT_TEXT');
+    const lines=bytes.toString('utf8').split('\n');
+    const selected=lines.slice(startLine-1,startLine-1+lineCount);
+    let text='',returned=0;
+    for(const line of selected){
+      const next=text+(returned?'\n':'')+line;
+      if(Buffer.byteLength(next,'utf8')>32768)break;
+      text=next;returned++;
+    }
+    if(!returned&&selected.length)throw new Error('GITHUB_LINE_TOO_LARGE');
+    return {path:body.path,sha:body.sha,size:bytes.length,totalLines:lines.length,startLine,
+      returnedLines:returned,text,nextLine:startLine-1+returned<lines.length?startLine+returned:null};
+  }
+
+  /** Only fixed Actions endpoints and one provider-issued HTTPS redirect.
+   * The GitHub token is never forwarded to the download host.
+   */
+  private async downloadAction(ownerId:string,connectionId:string,repo:string,suffix:string,tail:boolean) {
+    if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)||repo.includes('..'))
+      throw new Error('GITHUB_REPOSITORY_INVALID');
+    if(!/^\/actions\/(?:jobs\/[1-9]\d*\/logs|artifacts\/[1-9]\d*\/zip)$/.test(suffix))
+      throw new Error('GITHUB_DOWNLOAD_PATH_INVALID');
+    const c=await this.registry.requireResource(ownerId,connectionId,'ci:read',{kind:'repository',id:repo});
+    if(c.provider!=='github'||!c.installationId)throw new Error('GITHUB_INSTALLATION_REQUIRED');
+    const token=await this.credentials.tokenFor(ownerId,connectionId,c.installationId,repo,'ci:read');
+    if(!token)throw new Error('GITHUB_CREDENTIAL_UNAVAILABLE');
+    let response:Response;
+    try{
+      response=await this.http('https://api.github.com/repos/'+repo+suffix,{
+        method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json',
+          'X-GitHub-Api-Version':'2022-11-28'},redirect:'manual',signal:AbortSignal.timeout(10000),
+      });
+      if(response.status===302||response.status===307){
+        const location=response.headers.get('location');
+        if(!location)throw new Error('GITHUB_DOWNLOAD_REDIRECT_INVALID');
+        const url=new URL(location);
+        if(url.protocol!=='https:'||url.username||url.password||url.port||
+           !/(?:\.blob\.core\.windows\.net|\.actions\.githubusercontent\.com|\.githubusercontent\.com)$/.test(url.hostname))
+          throw new Error('GITHUB_DOWNLOAD_REDIRECT_INVALID');
+        response=await this.http(url.href,{method:'GET',headers:tail?{Range:'bytes=-49152'}:{},
+          redirect:'error',signal:AbortSignal.timeout(10000)});
+      }
+    }catch(error){
+      if(error instanceof Error&&error.message==='GITHUB_DOWNLOAD_REDIRECT_INVALID')throw error;
+      throw new Error('GITHUB_DOWNLOAD_FAILED');
+    }
+    if(!response.ok||!response.body)throw new Error('GITHUB_DOWNLOAD_FAILED');
+    const limit=49152,reader=response.body.getReader(),chunks:Buffer[]=[];
+    let size=0,truncated=false;
+    try{
+      while(true){
+        const item=await reader.read();
+        if(item.done)break;
+        const chunk=Buffer.from(item.value);
+        if(size+chunk.length>limit){
+          chunks.push(chunk.subarray(0,limit-size));size=limit;truncated=true;
+          await reader.cancel();break;
+        }
+        chunks.push(chunk);size+=chunk.length;
+      }
+    }catch{throw new Error('GITHUB_DOWNLOAD_FAILED');}
+    finally{reader.releaseLock();}
+    return {bytes:Buffer.concat(chunks,size),truncated,partialResponse:response.status===206};
+  }
+
+  async jobLogs(ownerId:string,connectionId:string,repo:string,jobId:number) {
+    this.validNumber(jobId);
+    const r=await this.downloadAction(ownerId,connectionId,repo,'/actions/jobs/'+jobId+'/logs',true);
+    if(r.bytes.includes(0))throw new Error('GITHUB_LOG_NOT_TEXT');
+    return {jobId,text:r.bytes.toString('utf8'),truncated:r.truncated||r.partialResponse,
+      range:r.partialResponse?'provider-tail':'prefix'};
+  }
+
+  /** Small complete artifacts only; never return a partial binary or a signed URL. */
+  async artifactDownload(ownerId:string,connectionId:string,repo:string,artifactId:number) {
+    this.validNumber(artifactId);
+    const r=await this.downloadAction(ownerId,connectionId,repo,'/actions/artifacts/'+artifactId+'/zip',false);
+    if(r.truncated||r.partialResponse)throw new Error('GITHUB_ARTIFACT_TOO_LARGE');
+    if(r.bytes.length<4||r.bytes[0]!==80||r.bytes[1]!==75)throw new Error('GITHUB_ARTIFACT_FORMAT_INVALID');
+    return {artifactId,encoding:'base64',format:'zip',size:r.bytes.length,content:r.bytes.toString('base64')};
+  }
+
   /** Metadata only: no signed download URLs or cross-host redirects are returned. */
   async artifacts(ownerId:string,connectionId:string,repo:string,runId:number,page=1) {
     this.validNumber(runId);this.validPage(page);

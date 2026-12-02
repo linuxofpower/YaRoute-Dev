@@ -728,6 +728,27 @@ export class McpService {
     },async({id,repo,number,kind,page})=>this.safeTool(()=>
       this.limitedConnectionApi(id,()=>this.github.pullDiscussion(this.connectorOwner(),id,repo,number,kind,page))));
 
+    server.registerTool('nyx_connection_github_file_range',{
+      title:'Read bounded lines from authorized text files',
+      inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),path:z.string().min(1).max(600),ref:z.string().min(1).max(120),startLine:z.number().int().min(1).max(200000),lineCount:z.number().int().min(1).max(500)}),
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },async({id,repo,path,ref,startLine,lineCount})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.github.fileRange(this.connectorOwner(),id,repo,path,ref,startLine,lineCount))));
+
+    server.registerTool('nyx_connection_github_job_logs',{
+      title:'Read bounded GitHub Actions job logs',
+      inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),jobId:z.number().int().positive()}),
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },async({id,repo,jobId})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.github.jobLogs(this.connectorOwner(),id,repo,jobId))));
+
+    server.registerTool('nyx_connection_github_artifact_download',{
+      title:'Download small complete authorized GitHub Actions ZIP artifact',
+      inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),artifactId:z.number().int().positive()}),
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },async({id,repo,artifactId})=>this.safeTool(()=>
+      this.limitedConnectionApi(id,()=>this.github.artifactDownload(this.connectorOwner(),id,repo,artifactId))));
+
     server.registerTool('nyx_connection_github_artifacts',{
       title:'Read CI artifact metadata without download credentials',
       inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),runId:z.number().int().positive(),page:z.number().int().min(1).max(100).optional()}),
