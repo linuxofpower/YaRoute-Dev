@@ -932,8 +932,8 @@ export class McpService {
     }
 
     server.registerTool('nyx_connection_github_merge_reviewed_nondefault',{
-      title:'Merge a CI-verified NYX review PR into an unprotected non-default branch',
-      description:'Explicit merge only of same-repo nyx/* review PR. Checks precise head and base SHAs, protected status and completed successful CI. Cannot merge master/main/default and never invokes Heroku.',
+      title:'Merge a CI-verified same-repository PR into an unprotected non-default branch',
+      description:'Explicit merge of eligible same-repo PRs, including feature/fix branches. Requires pulls:write and contents:write, exact head/live base SHAs, successful CI, unprotected non-default destination and merged PR readback. Cannot merge main/master/default or bypass GitHub protections; never invokes Heroku.',
       inputSchema:z.object({id:z.string().uuid(),repo:z.string().min(3).max(200),
         prNumber:z.number().int().min(1).max(1000000),
         expectedHeadSha:z.string().regex(/^[a-f0-9]{40}$/),

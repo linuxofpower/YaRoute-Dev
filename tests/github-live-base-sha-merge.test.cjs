@@ -9,10 +9,10 @@ const MERGE='d'.repeat(40),opts=[OWNER,ID,REPO,104,HEAD,BASE];
 function fixture({stalePrBase=true,changedLiveBase=false,retargetOnReadback=false,
   protectedBase=false,wrongHead=false,ciPassed=true}={}){
   const calls=[];
-  let readPr=0;
+  let readPr=0,merged=false;
   const registry={requireResource:async(owner,id,cap,rule)=>{
     assert.equal(owner,OWNER);assert.equal(id,ID);assert.equal(rule.id,REPO);
-    assert.ok(['pulls:read','resources:read','ci:read','pulls:write'].includes(cap));
+    assert.ok(['pulls:read','resources:read','ci:read','pulls:write','contents:write'].includes(cap));
     return{provider:'github',installationId:'123'};
   }};
   const credentials={tokenFor:async()=> 'synthetic-scoped-token'};
@@ -22,7 +22,7 @@ function fixture({stalePrBase=true,changedLiveBase=false,retargetOnReadback=fals
     if(options.method==='GET'&&suffix==='/pulls/104'){
       ++readPr;
       return ok({
-        state:'open',draft:false,mergeable:true,
+        state:merged?'closed':'open',draft:false,mergeable:true,merged,merge_commit_sha:merged?MERGE:null,
         head:{ref:'nyx/review',sha:wrongHead?OLD_BASE:HEAD,repo:{full_name:REPO}},
         base:{ref:retargetOnReadback&&readPr>1?'other':'tester',
           sha:stalePrBase?OLD_BASE:BASE,repo:{full_name:REPO}},
@@ -38,7 +38,7 @@ function fixture({stalePrBase=true,changedLiveBase=false,retargetOnReadback=fals
     if(options.method==='PUT'&&suffix==='/pulls/104/merge'){
       assert.deepEqual(JSON.parse(options.body),
         {sha:HEAD,merge_method:'merge'});
-      return ok({merged:true,sha:MERGE});
+      merged=true;return ok({merged:true,sha:MERGE});
     }
     throw Error('unexpected route: '+options.method+' '+suffix);
   };

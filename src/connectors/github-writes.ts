@@ -640,7 +640,7 @@ export class GithubWriteConnector {
     const pr=await this.call(owner,id,repo,'pulls:read','GET','/pulls/'+number);
     const head=pr?.head?.ref,base=pr?.base?.ref;
     this.workingBranch(head);this.workingBranch(base);
-    if(!head.startsWith('nyx/') || head===base ||
+    if(head===base ||
        pr?.state!=='open' || pr?.draft!==false ||
        pr?.head?.sha!==expectedHeadSha ||
        pr?.head?.repo?.full_name!==repo ||
@@ -649,7 +649,9 @@ export class GithubWriteConnector {
       throw new Error('GITHUB_REVIEW_MERGE_UNVERIFIED');
     const meta=await this.call(owner,id,repo,'resources:read','GET','',
       undefined,{branch:base});
-    if(meta?.default_branch===base)
+    if(typeof meta?.default_branch!=='string'||!meta.default_branch.trim())
+      throw new Error('GITHUB_DEFAULT_BRANCH_UNVERIFIED');
+    if(meta.default_branch.toLowerCase()===base.toLowerCase())
       throw new Error('GITHUB_DEFAULT_BRANCH_WRITE_FORBIDDEN');
     // GitHub PR.base.sha can reflect an earlier base tip after other PRs merge.
     // Authorize against the *live* selected branch SHA twice; keep strict
@@ -679,21 +681,36 @@ export class GithubWriteConnector {
       '/pulls/'+number,undefined,{branch:base});
     const latest=await this.call(owner,id,repo,'resources:read','GET',
       '/branches/'+encodeURIComponent(base),undefined,{branch:base});
-    if(again?.state!=='open'||again?.draft!==false||
-       again?.head?.sha!==expectedHeadSha||
+    const latestMeta=await this.call(owner,id,repo,'resources:read','GET','',
+      undefined,{branch:base});
+    if(typeof latestMeta?.default_branch!=='string'||!latestMeta.default_branch.trim()||
+       latestMeta.default_branch!==meta.default_branch||
+       latestMeta.default_branch.toLowerCase()===base.toLowerCase()||
+       again?.state!=='open'||again?.draft!==false||again?.mergeable!==true||
+       again?.head?.ref!==head||again?.head?.sha!==expectedHeadSha||
        again?.head?.repo?.full_name!==repo||
        again?.base?.repo?.full_name!==repo||
        again?.base?.ref!==base||
-       latest?.commit?.sha!==expectedBaseSha||
+       latest?.name!==base||latest?.commit?.sha!==expectedBaseSha||
        latest?.protected!==false)
       throw new Error('GITHUB_REVIEW_MERGE_STALE');
-    const result=await this.call(owner,id,repo,'pulls:write','PUT',
+    // Require both NYX permissions, but mint only the Contents-write token
+    // required by GitHub REST PUT /pulls/{number}/merge.
+    await this.registry.requireResource(owner,id,'pulls:write',{kind:'repository',id:repo,branch:base});
+    const result=await this.call(owner,id,repo,'contents:write','PUT',
       '/pulls/'+number+'/merge',
       {sha:expectedHeadSha,merge_method:'merge'},{branch:base});
     if(result?.merged!==true || !/^[a-f0-9]{40}$/.test(result.sha))
       throw new Error('GITHUB_REVIEW_MERGE_RESPONSE_INVALID');
+    const receipt=await this.call(owner,id,repo,'pulls:read','GET','/pulls/'+number,
+      undefined,{branch:base});
+    if(receipt?.merged!==true||receipt?.merge_commit_sha!==result.sha||
+       receipt?.base?.ref!==base||receipt?.base?.repo?.full_name!==repo||
+       receipt?.head?.ref!==head||receipt?.head?.sha!==expectedHeadSha||
+       receipt?.head?.repo?.full_name!==repo)
+      throw new Error('GITHUB_REVIEW_MERGE_READBACK_UNVERIFIED');
     return {repo,pr:number,base,head,merged:true,mergeCommitSha:result.sha,
-      production:false,sourceSha:expectedHeadSha};
+      production:false,sourceSha:expectedHeadSha,verifiedReadback:true};
   }
 
   /** Create/update exactly one text file with GitHub's optimistic SHA check. */
