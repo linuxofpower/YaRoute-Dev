@@ -405,10 +405,12 @@ export class GithubWriteConnector {
     expectedSourceSha:string,expectedTesterSha:string,
     reviewBranch:string,paths:string[]) {
     this.repoName(sourceRepo);this.repoName(destinationRepo);
-    if(!sourceRepo.endsWith('/YaRoute-Dev') ||
-       !destinationRepo.endsWith('/YaRoute') ||
-       sourceRepo===destinationRepo ||
-       sourceRepo.split('/')[0].toLowerCase()===destinationRepo.split('/')[0].toLowerCase())
+    const sourceName=sourceRepo.split('/')[1];
+    const destinationName=destinationRepo.split('/')[1];
+    if(!['YaRoute','MyWeb','FloraClient','FloraServer','IdeaClient','IdeaServer'].includes(destinationName) ||
+       sourceName!==destinationName+'-Dev' ||
+       sourceRepo.split('/')[0].toLowerCase()!=='linuxofpower' ||
+       destinationRepo.split('/')[0].toLowerCase()!=='yamorozyaroslav')
       throw new Error('GITHUB_TESTER_REPOSITORY_PAIR_INVALID');
     if(sourceBranch!=='main')this.workingBranch(sourceBranch);
     this.workingBranch(reviewBranch);
