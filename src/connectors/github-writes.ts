@@ -413,9 +413,7 @@ export class GithubWriteConnector {
       'floraclient','floraserver']);
     if(!projectNames.has(destinationName) ||
        sourceName!==destinationName+'-dev' ||
-       sourceOwner===destinationOwner ||
-       (destinationName!=='yaroute' &&
-         (sourceOwner!=='linuxofpower' || destinationOwner!=='yamorozyaroslav')))
+       sourceOwner===destinationOwner)
       throw new Error('GITHUB_TESTER_REPOSITORY_PAIR_INVALID');
     if(sourceBranch!=='main')this.workingBranch(sourceBranch);
     this.workingBranch(reviewBranch);
