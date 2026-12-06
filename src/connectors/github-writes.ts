@@ -89,7 +89,8 @@ export class GithubWriteConnector {
       throw new Error('GITHUB_PROVIDER_HTTP_'+String(status));
     }
     const raw=await response.text();
-    if(raw.length>100000)throw new Error('GITHUB_RESPONSE_TOO_LARGE');
+    const limit=method==='GET' && (/^\/git\/blobs\/[a-f0-9]{40}$/.test(suffix)||suffix.startsWith('/contents/')) ? 250000 : method==='GET' && /^\/git\/trees\/[a-f0-9]{40}\?recursive=1$/.test(suffix) ? 2000000 : 100000;
+    if(raw.length>limit)throw new Error('GITHUB_RESPONSE_TOO_LARGE');
     try{return JSON.parse(raw);}catch{throw new Error('GITHUB_RESPONSE_INVALID');}
   }
   private async defaultBranch(owner:string,id:string,repo:string,
@@ -116,7 +117,7 @@ export class GithubWriteConnector {
   }
   private runtimeProfileText(file:any):string {
     if (file?.type!=='file' || file.path!==RUNTIME_PROFILE_PATH ||
-        !Number.isSafeInteger(file.size) || file.size<1 || file.size>65536 ||
+        !Number.isSafeInteger(file.size) || file.size<1 || file.size>160*1024 ||
         file.encoding!=='base64' || typeof file.content!=='string')
       throw new Error('MAINTENANCE_PROFILE_UNVERIFIED');
     const bytes=Buffer.from(file.content.replace(/\s/g,''),'base64');
@@ -405,10 +406,15 @@ export class GithubWriteConnector {
     expectedSourceSha:string,expectedTesterSha:string,
     reviewBranch:string,paths:string[]) {
     this.repoName(sourceRepo);this.repoName(destinationRepo);
-    if(!sourceRepo.endsWith('/YaRoute-Dev') ||
-       !destinationRepo.endsWith('/YaRoute') ||
-       sourceRepo===destinationRepo ||
-       sourceRepo.split('/')[0].toLowerCase()===destinationRepo.split('/')[0].toLowerCase())
+    // Keep the existing per-owner grants and restrict promotion to matched,
+    // reviewed project pairs. Never accept arbitrary cross-repository copies.
+    const [sourceOwner,sourceName]=sourceRepo.toLowerCase().split('/');
+    const [destinationOwner,destinationName]=destinationRepo.toLowerCase().split('/');
+    const projectNames=new Set(['yaroute','myweb','ideaclient','ideaserver',
+      'floraclient','floraserver']);
+    if(!projectNames.has(destinationName) ||
+       sourceName!==destinationName+'-dev' ||
+       sourceOwner===destinationOwner)
       throw new Error('GITHUB_TESTER_REPOSITORY_PAIR_INVALID');
     if(sourceBranch!=='main')this.workingBranch(sourceBranch);
     this.workingBranch(reviewBranch);
@@ -483,7 +489,8 @@ export class GithubWriteConnector {
       const bytes=Buffer.from(blob.content.replace(/\s/g,''),'base64');
       if(bytes.length!==e.size||bytes.includes(0))
         throw new Error('GITHUB_TESTER_SOURCE_NOT_TEXT');
-      const content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      const content=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+      if(gitBlobHash(content)!==e.sha)throw new Error('GITHUB_TESTER_SOURCE_INTEGRITY_INVALID');
       files.push({path:p,mode:'100644',type:'blob',content});
     }
     // Recheck both refs immediately before the first write. Fail closed on race.
@@ -700,7 +707,7 @@ export class GithubWriteConnector {
   async commitFile(owner:string,id:string,repo:string,branch:string,
     path:string,content:string,message:string,sha?:string) {
     this.workingBranch(branch);this.writablePath(path);
-    if(typeof content!=='string' || Buffer.byteLength(content,'utf8')>65536 ||
+    if(typeof content!=='string' || Buffer.byteLength(content,'utf8')>160*1024 ||
        content.includes('\x00'))throw new Error('GITHUB_FILE_SIZE_OR_ENCODING_INVALID');
     if(typeof message!=='string'||!message.trim()||message.length>160)
       throw new Error('GITHUB_COMMIT_MESSAGE_INVALID');
@@ -733,13 +740,13 @@ export class GithubWriteConnector {
     for(const f of files){
       this.writablePath(f.path);
       if(typeof f.content!=='string'||f.content.includes('\x00')||
-         Buffer.byteLength(f.content,'utf8')>65536)throw new Error('GITHUB_FILE_SIZE_OR_ENCODING_INVALID');
+         Buffer.byteLength(f.content,'utf8')>160*1024)throw new Error('GITHUB_FILE_SIZE_OR_ENCODING_INVALID');
       bytes+=Buffer.byteLength(f.content,'utf8');
       if(f.expectedBlobSha!==undefined&&!/^[a-f0-9]{40}$/.test(f.expectedBlobSha))
         throw new Error('GITHUB_FILE_SHA_INVALID');
     }
     const paths=files.map(f=>f.path);
-    if(bytes>131072||new Set(paths).size!==paths.length||
+    if(bytes>768000||new Set(paths).size!==paths.length||
        paths.some(p=>paths.some(q=>q!==p&&q.startsWith(p+'/'))))
       throw new Error('GITHUB_FILES_INVALID');
     const boundary={branch};
