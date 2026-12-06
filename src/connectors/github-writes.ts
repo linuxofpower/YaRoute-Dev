@@ -405,10 +405,17 @@ export class GithubWriteConnector {
     expectedSourceSha:string,expectedTesterSha:string,
     reviewBranch:string,paths:string[]) {
     this.repoName(sourceRepo);this.repoName(destinationRepo);
-    if(!sourceRepo.endsWith('/YaRoute-Dev') ||
-       !destinationRepo.endsWith('/YaRoute') ||
-       sourceRepo===destinationRepo ||
-       sourceRepo.split('/')[0].toLowerCase()===destinationRepo.split('/')[0].toLowerCase())
+    // Keep the existing per-owner grants and restrict promotion to matched,
+    // reviewed project pairs. Never accept arbitrary cross-repository copies.
+    const [sourceOwner,sourceName]=sourceRepo.toLowerCase().split('/');
+    const [destinationOwner,destinationName]=destinationRepo.toLowerCase().split('/');
+    const projectNames=new Set(['yaroute','myweb','ideaclient','ideaserver',
+      'floraclient','floraserver']);
+    if(!projectNames.has(destinationName) ||
+       sourceName!==destinationName+'-dev' ||
+       sourceOwner===destinationOwner ||
+       (destinationName!=='yaroute' &&
+         (sourceOwner!=='linuxofpower' || destinationOwner!=='yamorozyaroslav')))
       throw new Error('GITHUB_TESTER_REPOSITORY_PAIR_INVALID');
     if(sourceBranch!=='main')this.workingBranch(sourceBranch);
     this.workingBranch(reviewBranch);
