@@ -117,7 +117,7 @@ export class GithubWriteConnector {
   }
   private runtimeProfileText(file:any):string {
     if (file?.type!=='file' || file.path!==RUNTIME_PROFILE_PATH ||
-        !Number.isSafeInteger(file.size) || file.size<1 || file.size>160*1024 ||
+        !Number.isSafeInteger(file.size) || file.size<1 || file.size>65536 ||
         file.encoding!=='base64' || typeof file.content!=='string')
       throw new Error('MAINTENANCE_PROFILE_UNVERIFIED');
     const bytes=Buffer.from(file.content.replace(/\s/g,''),'base64');
