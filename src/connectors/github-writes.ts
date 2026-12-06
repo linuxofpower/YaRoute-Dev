@@ -409,8 +409,8 @@ export class GithubWriteConnector {
     const destinationName=destinationRepo.split('/')[1];
     if(!['YaRoute','MyWeb','FloraClient','FloraServer','IdeaClient','IdeaServer'].includes(destinationName) ||
        sourceName!==destinationName+'-Dev' ||
-       sourceRepo===destinationRepo ||
-       sourceRepo.split('/')[0].toLowerCase()===destinationRepo.split('/')[0].toLowerCase())
+       sourceRepo.split('/')[0].toLowerCase()!=='linuxofpower' ||
+       destinationRepo.split('/')[0].toLowerCase()!=='yamorozyaroslav')
       throw new Error('GITHUB_TESTER_REPOSITORY_PAIR_INVALID');
     if(sourceBranch!=='main')this.workingBranch(sourceBranch);
     this.workingBranch(reviewBranch);
