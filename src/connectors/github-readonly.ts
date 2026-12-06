@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ConnectorRegistry, type ConnectorCapability } from './connector-registry';
 
 /** Implementations must obtain short-lived installation tokens from a secure vault. */
@@ -78,13 +79,16 @@ export class GithubReadonlyConnector {
     const safePath=path.split('/').map(encodeURIComponent).join('/');
     const body=await this.request(ownerId,connectionId,repo,
       '/contents/'+safePath+'?ref='+encodeURIComponent(ref),'resources:read', {path,branch:ref});
-    if(body.type!=='file'||typeof body.size!=='number'||body.size>65536||
+    if(body.type!=='file'||typeof body.size!=='number'||body.size>160*1024||
        body.encoding!=='base64'||typeof body.content!=='string') {
        throw new Error('GITHUB_FILE_UNSUPPORTED_OR_TOO_LARGE');
     }
     const decoded=Buffer.from(body.content.replace(/\s/g,''),'base64');
-    if(decoded.length>65536||decoded.includes(0))throw new Error('GITHUB_FILE_NOT_TEXT');
-    return {path:body.path,sha:body.sha,size:decoded.length,text:decoded.toString('utf8')};
+    if(decoded.length>160*1024||decoded.length!==body.size||decoded.includes(0))throw new Error('GITHUB_FILE_NOT_TEXT');
+    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(decoded);
+    const hash=createHash('sha1').update('blob '+decoded.length+'\0').update(decoded).digest('hex');
+    if(body.path!==path||hash!==body.sha)throw new Error('GITHUB_FILE_INTEGRITY_INVALID');
+    return {path:body.path,sha:body.sha,size:decoded.length,text};
   }
 
   /** Read-only branch metadata. A branch-scoped rule cannot enumerate every branch. */
