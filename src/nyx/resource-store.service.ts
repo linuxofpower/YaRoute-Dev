@@ -42,11 +42,11 @@ export class NyxResourceStore {
     } catch { throw new Error('RESOURCE_READ_FAILED'); }
     finally { await rm(directory, { recursive: true, force: true }); }
   }
-  async optionalRead(ref: ResourceRef): Promise<string | undefined> {
+  async optionalRead(ref: ResourceRef, maxBytes = 2 * 1024 * 1024): Promise<string | undefined> {
     // Distinguish absence from access/transient errors; never overwrite on an uncertain read.
     try {
-      const { stdout } = await this.exactRead(ref, 2 * 1024 * 1024);
-      if (Buffer.byteLength(stdout) > 2 * 1024 * 1024) throw new Error('RESOURCE_SIZE_UNSUPPORTED');
+      const { stdout } = await this.exactRead(ref, maxBytes);
+      if (Buffer.byteLength(stdout) > maxBytes) throw new Error('RESOURCE_SIZE_UNSUPPORTED');
       return stdout;
     }
     catch (error) {
